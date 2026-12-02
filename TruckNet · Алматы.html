@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TruckNet · Алматы</title>
+<style>
+:root{color-scheme:dark;--bg:#070b16;--panel:#0e1526cc;--line:#22304f;--tx:#e6edff;--mut:#8a98ba;--a:#35e0ff;--b:#9a6bff;--ok:#4dffb0;--warn:#ffc857;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100%}
+canvas#net{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+main{position:relative;z-index:1;max-width:980px;margin:0 auto;padding:28px 16px 48px}
+h1{font-size:clamp(28px,6vw,48px);margin:0 0 6px;letter-spacing:-.02em;background:linear-gradient(90deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);margin:0 0 22px;max-width:620px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;backdrop-filter:blur(8px)}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--a);margin:0 0 12px;font-weight:600}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+select,input{width:100%;background:#0a1020;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:inherit}
+select:focus,input:focus{outline:2px solid var(--a);outline-offset:0}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{margin-top:16px;width:100%;padding:12px;border:0;border-radius:10px;font:600 15px inherit;font-family:inherit;color:#04101c;background:linear-gradient(90deg,var(--a),var(--b));cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+.layers{display:flex;justify-content:space-between;gap:4px;margin-bottom:12px;font-size:11px;color:var(--mut);text-align:center}
+.layers span{flex:1;padding:6px 2px;border:1px solid var(--line);border-radius:8px;transition:.3s}
+.layers span.on{color:#04101c;background:var(--a);border-color:var(--a);box-shadow:0 0 14px var(--a)}
+.layers span.done{color:var(--ok);border-color:var(--ok)}
+#log{font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;min-height:120px;color:var(--mut)}
+#log div{animation:in .3s}
+#log b{color:var(--a);font-weight:500}
+#log .w{color:var(--warn)}
+@keyframes in{from{opacity:0;transform:translateY(4px)}}
+#res{margin-top:12px;display:none}
+.kpi{display:flex;gap:10px;flex-wrap:wrap}
+.kpi div{flex:1;min-width:90px;background:#0a1020;border:1px solid var(--line);border-radius:10px;padding:10px}
+.kpi small{color:var(--mut);display:block;font-size:11px}
+.kpi strong{font-size:22px;color:var(--ok)}
+#map{width:100%;height:340px;border-radius:12px;border:1px solid var(--line);background:#0a1020;display:block}
+.note{font-size:12px;color:var(--mut);margin-top:14px}
+</style>
+</head>
+<body>
+<canvas id="net"></canvas>
+<main>
+  <h1>TruckNet · Алматы</h1>
+  <p class="sub">Нейросетевой агент-логист для грузовиков. Задай маршрут и габариты, а сеть пройдёт по слоям: поймёт запрос, найдёт точки, сверит правила и построит путь.</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Входной слой</h2>
+      <label for="from">Откуда</label><select id="from"></select>
+      <label for="to">Куда</label><select id="to"></select>
+      <div class="row">
+        <div><label for="w">Масса, т</label><input id="w" type="number" value="20" min="1" max="60" step="0.5"></div>
+        <div><label for="h">Высота, м</label><input id="h" type="number" value="4" min="1.5" max="5" step="0.1"></div>
+      </div>
+      <label for="t">Время выезда</label><input id="t" type="time" value="22:00">
+      <button id="go">Запустить агента</button>
+    </section>
+
+    <section class="card">
+      <h2>Активность сети</h2>
+      <div class="layers" id="layers"><span>Вход</span><span>Геокод</span><span>Правила</span><span>Маршрут</span><span>Ответ</span></div>
+      <div id="log"><div>Ожидание запроса…</div></div>
+      <div id="res">
+        <div class="kpi">
+          <div><small>Дистанция</small><strong id="km">–</strong></div>
+          <div><small>В пути</small><strong id="min">–</strong></div>
+          <div><small>Прибытие</small><strong id="eta">–</strong></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="card" style="margin-top:14px"><h2>Карта маршрута</h2><canvas id="map"></canvas></section>
+  <p class="note">Это демо-интерфейс: карта схематичная (точки стоят по координатам, но дороги нарисованы условно), расстояние оценивается по прямой с поправкой на улицы, а городские запреты для грузовиков не загружены. Для реальных маршрутов подключи агента из файла almaty_truck_agent.py (OpenRouteService, профиль driving-hgv).</p>
+</main>
+
+<script>
+const P={
+ "Алматы-1 (вокзал)":[43.3416,76.9367],
+ "Алматы-2 (вокзал)":[43.2766,76.9527],
+ "Аэропорт Алматы":[43.3521,77.0405],
+ "Автовокзал Сайран":[43.2459,76.8935],
+ "Центр (ЦУМ)":[43.2561,76.9453]
+};
+const names=Object.keys(P);
+const $=id=>document.getElementById(id);
+for(const s of [$("from"),$("to")]) names.forEach(n=>s.add(new Option(n,n)));
+$("to").selectedIndex=2;
+
+/* ===== нейросеть на canvas ===== */
+const cv=$("net"),ctx=cv.getContext("2d");
+const L=[3,5,6,5,3];let nodes=[],edges=[],pulses=[],active=-1,W,H;
+function layout(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  nodes=[];L.forEach((n,li)=>{for(let i=0;i<n;i++)nodes.push({l:li,x:W*(.08+.84*li/(L.length-1)),y:H*(.15+.7*(i+.5)/n),p:Math.random()*6})});
+  edges=[];nodes.forEach((a,i)=>nodes.forEach((b,j)=>{if(b.l===a.l+1)edges.push([i,j])}));
+}
+function fire(l){
+  nodes.forEach((n,i)=>{if(n.l===l)edges.forEach(([a,b])=>{if(a===i&&Math.random()<.7)pulses.push({a,b,t:0,s:.012+Math.random()*.01})})});
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.lineWidth=1;
+  edges.forEach(([a,b])=>{const A=nodes[a],B=nodes[b];const on=active>=A.l&&active<=B.l;
+    ctx.strokeStyle=on?"rgba(53,224,255,.28)":"rgba(90,110,170,.14)";ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.stroke()});
+  pulses=pulses.filter(p=>p.t<1);
+  pulses.forEach(p=>{p.t+=p.s;const A=nodes[p.a],B=nodes[p.b],x=A.x+(B.x-A.x)*p.t,y=A.y+(B.y-A.y)*p.t;
+    ctx.fillStyle="#35e0ff";ctx.shadowColor="#35e0ff";ctx.shadowBlur=12;ctx.beginPath();ctx.arc(x,y,2.6,0,7);ctx.fill();ctx.shadowBlur=0});
+  const t=performance.now()/900;
+  nodes.forEach(n=>{const on=n.l<=active;const r=5+Math.sin(t+n.p)*1.2+(n.l===active?2:0);
+    ctx.fillStyle=on?"#9a6bff":"#2a3760";ctx.shadowColor="#9a6bff";ctx.shadowBlur=on?14:0;
+    ctx.beginPath();ctx.arc(n.x,n.y,r,0,7);ctx.fill();ctx.shadowBlur=0});
+  requestAnimationFrame(draw);
+}
+addEventListener("resize",layout);layout();draw();
+setInterval(()=>{if(active<0)fire(Math.floor(Math.random()*4))},700); // фоновая «активность»
+
+/* ===== карта ===== */
+const mc=$("map"),mx=mc.getContext("2d");let route=null,prog=0;
+const LA=[43.225,43.375],LO=[76.84,77.07];
+function fitMap(){const d=Math.min(devicePixelRatio||1,2);mc.width=mc.clientWidth*d;mc.height=mc.clientHeight*d;mx.setTransform(d,0,0,d,0,0);drawMap()}
+const pr=(p,w,h)=>[(p[1]-LO[0])/(LO[1]-LO[0])*w,(LA[1]-p[0])/(LA[1]-LA[0])*h];
+function pathPts(w,h){
+  const A=pr(P[route.a],w,h),B=pr(P[route.b],w,h),my=(A[1]+B[1])/2;
+  return[A,[A[0],my],[B[0],my],B];
+}
+function drawMap(){
+  const w=mc.clientWidth,h=mc.clientHeight;mx.clearRect(0,0,w,h);
+  mx.lineWidth=1;mx.strokeStyle="rgba(90,110,170,.16)";
+  for(let x=0;x<=w;x+=w/24){mx.beginPath();mx.moveTo(x,0);mx.lineTo(x,h);mx.stroke()}
+  for(let y=0;y<=h;y+=h/14){mx.beginPath();mx.moveTo(0,y);mx.lineTo(w,y);mx.stroke()}
+  mx.strokeStyle="rgba(90,110,170,.38)";mx.lineWidth=2;
+  [[.3,0,.3,1],[.62,0,.62,1],[0,.35,1,.35],[0,.66,1,.66]].forEach(a=>{mx.beginPath();mx.moveTo(a[0]*w,a[1]*h);mx.lineTo(a[2]*w,a[3]*h);mx.stroke()});
+  // горы на юге
+  const g=mx.createLinearGradient(0,h*.82,0,h);g.addColorStop(0,"rgba(154,107,255,.05)");g.addColorStop(1,"rgba(154,107,255,.3)");
+  mx.fillStyle=g;mx.beginPath();mx.moveTo(0,h);
+  for(let i=0;i<=12;i++)mx.lineTo(w*i/12,h*(i%2?.9:.84)-((i*37)%7)*2);
+  mx.lineTo(w,h);mx.fill();
+  mx.fillStyle="rgba(138,152,186,.8)";mx.font="11px system-ui,sans-serif";mx.textAlign="left";mx.fillText("юг · горы",8,h-8);
+  mx.fillText("С ↑",w-30,16);
+  // точки
+  names.forEach(n=>{
+    const [x,y]=pr(P[n],w,h),isA=route&&route.a===n,isB=route&&route.b===n;
+    const col=isA?"#4dffb0":isB?"#ff6bd6":"#5a6fa8";
+    mx.fillStyle=col;mx.shadowColor=col;mx.shadowBlur=isA||isB?14:0;
+    mx.beginPath();mx.arc(x,y,isA||isB?7:4,0,7);mx.fill();mx.shadowBlur=0;
+    mx.fillStyle=isA||isB?"#e6edff":"#8a98ba";mx.font="12px system-ui,sans-serif";
+    const left=x>w-130;mx.textAlign=left?"right":"left";mx.fillText(n,x+(left?-11:11),y+4);
+  });
+  // маршрут
+  if(route&&prog>0){
+    const pts=pathPts(w,h);let tot=0;const seg=[];
+    for(let i=1;i<pts.length;i++){const l=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(l);tot+=l}
+    let rem=tot*prog,x=pts[0][0],y=pts[0][1];
+    mx.strokeStyle="#35e0ff";mx.lineWidth=4;mx.lineJoin="round";mx.lineCap="round";mx.shadowColor="#35e0ff";mx.shadowBlur=12;
+    mx.beginPath();mx.moveTo(x,y);
+    for(let i=1;i<pts.length&&rem>0;i++){
+      const t=Math.min(1,rem/seg[i-1]);x=pts[i-1][0]+(pts[i][0]-pts[i-1][0])*t;y=pts[i-1][1]+(pts[i][1]-pts[i-1][1])*t;
+      mx.lineTo(x,y);rem-=seg[i-1];
+    }
+    mx.stroke();mx.shadowBlur=0;
+    mx.fillStyle="#04101c";mx.beginPath();mx.arc(x,y,11,0,7);mx.fill();
+    mx.strokeStyle="#35e0ff";mx.lineWidth=2;mx.stroke();
+    mx.font="14px system-ui,sans-serif";mx.textAlign="center";mx.fillText("🚛",x,y+5);
+  }
+}
+function animateRoute(a,b){
+  route={a,b};prog=0;
+  return new Promise(res=>{const t0=performance.now(),D=2200;
+    (function step(now){prog=Math.min(1,(now-t0)/D);drawMap();prog<1?requestAnimationFrame(step):res()})(t0)});
+}
+["from","to"].forEach(id=>$(id).addEventListener("change",()=>{route={a:$("from").value,b:$("to").value};prog=0;drawMap()}));
+addEventListener("resize",fitMap);route={a:$("from").value,b:$("to").value};fitMap();
+
+/* ===== агент ===== */
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const log=m=>{const d=document.createElement("div");d.innerHTML=m;$("log").appendChild(d);};
+const hav=(a,b)=>{const R=6371,r=Math.PI/180,dLa=(b[0]-a[0])*r,dLo=(b[1]-a[1])*r;
+  const x=Math.sin(dLa/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+function stage(i){active=i;[...$("layers").children].forEach((s,k)=>{s.className=k<i?"done":k===i?"on":""});fire(i)}
+
+$("go").onclick=async()=>{
+  const f=$("from").value,t=$("to").value,w=+$("w").value,h=+$("h").value,time=$("t").value||"22:00";
+  $("log").innerHTML="";$("res").style.display="none";prog=0;drawMap();$("go").disabled=true;
+  if(f===t){log("<span class='w'>Точки совпадают, выбери разные.</span>");$("go").disabled=false;return}
+  stage(0);log("<b>вход</b> · разбираю запрос: "+f+" → "+t+", "+w+" т, высота "+h+" м, выезд "+time);await sleep(900);
+  stage(1);log("<b>геокод</b> · "+f+": "+P[f].map(x=>x.toFixed(4)).join(", "));await sleep(500);
+  log("<b>геокод</b> · "+t+": "+P[t].map(x=>x.toFixed(4)).join(", "));await sleep(800);
+  stage(2);log("<b>правила</b> · габариты "+w+" т / "+h+" м приняты");await sleep(600);
+  log("<span class='w'>правила · городские запреты не загружены, проверь вручную</span>");await sleep(900);
+  stage(3);log("<b>маршрут</b> · профиль грузовика, объезд узких проездов…");await animateRoute(f,t);
+  const km=hav(P[f],P[t])*1.35, v=w>12?28:34, min=Math.round(km/v*60);
+  const [hh,mm]=time.split(":").map(Number),tot=hh*60+mm+min,eta=String(Math.floor(tot/60)%24).padStart(2,"0")+":"+String(tot%60).padStart(2,"0");
+  stage(4);log("<b>ответ</b> · маршрут готов (оценка)");await sleep(300);
+  $("km").textContent=km.toFixed(1)+" км";$("min").textContent=min+" мин";$("eta").textContent=eta;$("res").style.display="block";
+  [...$("layers").children].forEach(s=>s.className="done");
+  $("go").disabled=false;active=-1;
+};
+</script>
+</body>
+</html>
